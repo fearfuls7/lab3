@@ -1,4 +1,4 @@
-from pathlib import Path
+import os
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -6,184 +6,321 @@ import pandas as pd
 import plotly.graph_objects as go
 from sklearn.datasets import load_iris
 
-out = Path("results")
-out.mkdir(exist_ok=True)
+os.makedirs("results", exist_ok=True)
 rng = np.random.default_rng(67)
 
 A = rng.normal(0, 1, 1000)
 B = rng.uniform(-3, 3, 1000)
-C = np.r_[rng.normal(-2, 0.5, 500), rng.normal(2, 0.5, 500)]
+
+C1 = rng.normal(-2, 0.5, 500)
+C2 = rng.normal(2, 0.5, 500)
+C = np.concatenate([C1, C2])
 rng.shuffle(C)
+
 samples = pd.DataFrame({"A": A, "B": B, "C": C})
-samples.to_csv(out / "samples.csv", index=False)
+samples.to_csv("results/samples.csv", index=False)
 
-raw = load_iris(as_frame=True)
-iris = raw.data.copy()
-iris.columns = ["sepal_length", "sepal_width", "petal_length", "petal_width"]
-iris["species"] = pd.Categorical.from_codes(raw.target, raw.target_names)
-iris.to_csv(out / "iris.csv", index=False)
-groups = iris.groupby("species", observed=True)
-counts = groups.size()
+data = load_iris(as_frame=True)
+features = ["sepal_length", "sepal_width", "petal_length", "petal_width"]
+iris = data.data.copy()
+iris.columns = features
 
-print(iris.head().to_string())
+species = list(data.target_names)
+names = []
+for code in data.target:
+    names.append(species[code])
+
+iris["species"] = pd.Categorical(names)
+iris.to_csv("results/iris.csv", index=False)
+
+print("Первые пять строк Iris:")
+print(iris.head())
 print("Размер таблицы:", iris.shape)
-print(pd.DataFrame({"Тип": iris.dtypes, "Пропуски": iris.isna().sum()}))
+print("Типы столбцов:")
+print(iris.dtypes)
+print("Количество пропусков:")
+print(iris.isna().sum())
+
+counts = iris["species"].value_counts().sort_index()
+print("Количество растений каждого вида:")
 print(counts)
 
-features = iris.drop(columns="species")
-stats = pd.concat([samples.describe().T, features.describe().T])
+sample_stats = samples.describe().T
+iris_stats = iris[features].describe().T
+stats = pd.concat([sample_stats, iris_stats])
+
 stats = stats.rename(columns={"50%": "median"})
 stats["count"] = stats["count"].astype(int)
 stats["R"] = stats["max"] - stats["min"]
 stats["IQR"] = stats["75%"] - stats["25%"]
 
-length = groups.petal_length
-by = length.agg(["count", "mean", "median", "std"])
-by["Q1"] = length.quantile(0.25)
-by["Q3"] = length.quantile(0.75)
-by["IQR"] = by.Q3 - by.Q1
-stats.to_csv(out / "summary.csv")
-by.to_csv(out / "species.csv")
+print("Основные характеристики:")
 print(stats.round(4).to_string())
-print(by.round(3).to_string())
+stats.to_csv("results/summary.csv")
 
-ordered = np.sort(A)
-print("Первые пять:", ordered[:5].round(3))
-print("Последние пять:", ordered[-5:].round(3))
-print("Максимум s:", stats.loc[samples.columns, "std"].idxmax())
-print("Максимум IQR:", stats.loc[features.columns, "IQR"].idxmax())
+groups = iris.groupby("species", observed=True)["petal_length"]
+petal_stats = pd.DataFrame()
+petal_stats["count"] = groups.count()
+petal_stats["mean"] = groups.mean()
+petal_stats["median"] = groups.median()
+petal_stats["std"] = groups.std()
+petal_stats["Q1"] = groups.quantile(0.25)
+petal_stats["Q3"] = groups.quantile(0.75)
+petal_stats["IQR"] = petal_stats["Q3"] - petal_stats["Q1"]
 
-left, right = samples.min().min(), samples.max().max()
+print("Длина лепестка по видам:")
+print(petal_stats.round(3))
+petal_stats.to_csv("results/species.csv")
+
+sorted_A = np.sort(A)
+print("Первые пять значений A:", sorted_A[:5].round(3))
+print("Последние пять значений A:", sorted_A[-5:].round(3))
+
+iris_iqr = iris_stats["75%"] - iris_stats["25%"]
+print("Наибольшее стандартное отклонение:", sample_stats["std"].idxmax())
+print("Наибольший IQR:", iris_iqr.idxmax())
+
+left = min(A.min(), B.min(), C.min())
+right = max(A.max(), B.max(), C.max())
 edges = np.linspace(left, right, 21)
+sample_names = ["A", "B", "C"]
+
 fig, axes = plt.subplots(1, 3, figsize=(13, 4), sharey=True)
 fig.suptitle("Распределения синтетических данных")
-for ax, (name, x) in zip(axes, samples.items()):
-    ax.hist(x, bins=edges, color="steelblue", edgecolor="white")
-    ax.axvline(x.mean(), color="red", label="Среднее")
-    ax.axvline(x.median(), color="orange", linestyle="--", label="Медиана")
-    ax.set(title=f"Выборка {name}", xlabel="Значение (усл. ед.)", xlim=(left, right))
+
+for i in range(3):
+    name = sample_names[i]
+    values = samples[name]
+    ax = axes[i]
+
+    ax.hist(values, bins=edges, color="steelblue", edgecolor="white")
+    ax.axvline(values.mean(), color="red", label="Среднее")
+    ax.axvline(values.median(), color="orange", linestyle="--", label="Медиана")
+    ax.set_title("Выборка " + name)
+    ax.set_xlabel("Значение (усл. ед.)")
+    ax.set_xlim(left, right)
     ax.legend(loc="upper right", fontsize=9)
+
 axes[0].set_ylabel("Число наблюдений")
 axes[0].set_ylim(0, 180)
-fig.tight_layout()
-fig.savefig(out / "01.png", dpi=180)
-plt.close(fig)
+plt.tight_layout()
+plt.savefig("results/01.png", dpi=180)
+plt.close()
 
+intervals = [5, 15, 40]
 fig, axes = plt.subplots(1, 3, figsize=(13, 4))
 fig.suptitle("Гистограмма выборки C")
-for ax, n_bins in zip(axes, [5, 15, 40]):
-    edges = np.linspace(left, right, n_bins + 1)
-    ax.hist(C, bins=edges, color="steelblue", edgecolor="white")
-    ax.set(title=f"{n_bins} интервалов", xlim=(left, right),
-           xlabel="Значение (усл. ед.)", ylabel="Число наблюдений")
-fig.tight_layout()
-fig.savefig(out / "02.png", dpi=180)
-plt.close(fig)
+
+for i in range(3):
+    k = intervals[i]
+    ax = axes[i]
+    ax.hist(C, bins=k, range=(left, right), color="steelblue", edgecolor="white")
+    ax.set_title(str(k) + " интервалов")
+    ax.set_xlabel("Значение (усл. ед.)")
+    ax.set_ylabel("Число наблюдений")
+    ax.set_xlim(left, right)
+
+plt.tight_layout()
+plt.savefig("results/02.png", dpi=180)
+plt.close()
 
 colors = ["steelblue", "seagreen", "darkorange"]
-species = counts.index.tolist()
-labels = [f"{n} ({n / len(iris):.1%})" for n in counts]
-title = "Количество ирисов каждого вида"
-fig, ax = plt.subplots(figsize=(7, 4))
-bars = ax.bar(species, counts, color=colors)
-ax.bar_label(bars, labels, padding=3)
-ax.set(title=title, xlabel="Вид ириса", ylabel="Число растений", ylim=(0, 60))
-fig.tight_layout()
-fig.savefig(out / "03.png", dpi=180)
-plt.close(fig)
+labels = []
 
-chart = go.Figure(go.Bar(x=species, y=counts.tolist(), text=labels,
-                         textposition="outside", marker_color=colors))
-chart.update_layout(title=title, xaxis_title="Вид ириса",
-                    yaxis_title="Число растений", yaxis_range=[0, 60])
-chart.write_html(out / "03.html", include_plotlyjs=True)
+for name in species:
+    count = counts[name]
+    percent = round(count / len(iris) * 100, 1)
+    labels.append(f"{count} ({percent}%)")
 
-petals = {k: g.petal_length.to_numpy() for k, g in groups}
-xl = "Длина лепестка (см)"
-yl = "Ширина лепестка (см)"
-fig, ax = plt.subplots(figsize=(7, 4))
-ax.boxplot(list(petals.values()), tick_labels=species, whis=1.5)
-ax.set(title="Длина лепестка по видам ирисов", xlabel="Вид ириса", ylabel=xl)
-fig.tight_layout()
-fig.savefig(out / "04.png", dpi=180)
-plt.close(fig)
+plt.figure(figsize=(7, 4))
+bars = plt.bar(species, counts, color=colors)
+plt.bar_label(bars, labels, padding=3)
+plt.title("Количество ирисов каждого вида")
+plt.xlabel("Вид ириса")
+plt.ylabel("Число растений")
+plt.ylim(0, 60)
+plt.tight_layout()
+plt.savefig("results/03.png", dpi=180)
+plt.close()
 
-title = "Связь длины и ширины лепестка"
-fig, ax = plt.subplots(figsize=(7, 5))
 chart = go.Figure()
-for (name, group), color in zip(groups, colors):
-    x, y = group.petal_length, group.petal_width
-    ax.scatter(x, y, label=name, color=color, alpha=0.8)
-    chart.add_scatter(x=x.tolist(), y=y.tolist(), name=name, mode="markers", marker_color=color)
-ax.set(title=title, xlabel=xl, ylabel=yl)
-ax.legend()
-fig.tight_layout()
-fig.savefig(out / "05.png", dpi=180)
-plt.close(fig)
-chart.update_layout(title=title, xaxis_title=xl, yaxis_title=yl)
-chart.write_html(out / "05.html", include_plotlyjs=True)
+chart.add_bar(x=species, y=counts.tolist(), marker_color=colors,
+              text=labels, textposition="outside")
+chart.update_layout(title="Количество ирисов каждого вида",
+                    xaxis_title="Вид ириса", yaxis_title="Число растений",
+                    yaxis_range=[0, 60])
+chart.write_html("results/03.html", include_plotlyjs=True)
 
-corr = features.corr(method="pearson")
-corr.to_csv(out / "correlation.csv")
-upper = corr.where(np.triu(np.ones(corr.shape, dtype=bool), 1))
-pair = upper.abs().stack().idxmax()
-print(corr.round(4).to_string())
-print("Наиболее связанная пара:", pair, corr.loc[pair])
+petals = []
+for name in species:
+    group = iris[iris["species"] == name]
+    petals.append(group["petal_length"])
 
-names = corr.columns.tolist()
-chart = go.Figure(go.Heatmap(z=corr.values.tolist(), x=names, y=names,
-                             zmin=-1, zmax=1, colorscale="RdBu_r",
-                             texttemplate="%{z:.2f}", colorbar_title="r"))
-chart.update_layout(title="Корреляции Пирсона признаков Iris", xaxis_title="Признак",
-                    yaxis_title="Признак", yaxis_autorange="reversed")
-chart.write_html(out / "06.html", include_plotlyjs=True)
+plt.figure(figsize=(7, 4))
+plt.boxplot(petals, whis=1.5)
+plt.xticks([1, 2, 3], species)
+plt.title("Длина лепестка по видам ирисов")
+plt.xlabel("Вид ириса")
+plt.ylabel("Длина лепестка (см)")
+plt.tight_layout()
+plt.savefig("results/04.png", dpi=180)
+plt.close()
 
-for data, title, label, file in [
-    (dict(samples.items()), "Эмпирические функции распределения A, B и C", "Значение (усл. ед.)", "07.png"),
-    (petals, "Эмпирические функции распределения длины лепестка", xl, "08.png"),
-]:
-    lo = min(min(x) for x in data.values()) - 0.2
-    hi = max(max(x) for x in data.values()) + 0.2
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for (name, x), color in zip(data.items(), colors):
-        values, freq = np.unique(x, return_counts=True)
-        shares = freq.cumsum() / len(x)
-        ax.step(np.r_[lo, values, hi], np.r_[0, shares, 1], where="post", color=color, label=name)
-        ax.axvline(np.median(x), color=color, linestyle="--", alpha=0.7)
-    ax.axhline(0.5, linestyle=":", color="gray", label="Доля 0.5")
-    if data is petals:
-        ax.axvline(4, linestyle=":", color="black", label="4 см")
-    ax.set(title=title, xlabel=label, ylabel="Накопленная доля наблюдений", ylim=(-0.02, 1.02))
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(out / file, dpi=180)
-    plt.close(fig)
+plt.figure(figsize=(7, 5))
+chart = go.Figure()
 
-for name, x in petals.items():
-    n = np.count_nonzero(x <= 4)
-    print(name, n, "из", len(x), n / len(x))
+for i in range(3):
+    name = species[i]
+    group = iris[iris["species"] == name]
+    x = group["petal_length"]
+    y = group["petal_width"]
 
-x = petals["versicolor"]
-original = [x.mean(), np.median(x)]
-boot = rng.choice(x, size=(1000, len(x)), replace=True)
-res = pd.DataFrame({"mean": boot.mean(axis=1), "median": np.median(boot, axis=1)})
-res.to_csv(out / "bootstrap.csv", index=False)
-print("Число растений:", len(x))
-print("Среднее и медиана:", *original)
-print(res.head())
+    plt.scatter(x, y, color=colors[i], label=name, alpha=0.8)
+    chart.add_scatter(x=x.tolist(), y=y.tolist(), mode="markers",
+                      marker_color=colors[i], name=name)
+
+plt.title("Связь длины и ширины лепестка")
+plt.xlabel("Длина лепестка (см)")
+plt.ylabel("Ширина лепестка (см)")
+plt.legend()
+plt.tight_layout()
+plt.savefig("results/05.png", dpi=180)
+plt.close()
+
+chart.update_layout(title="Связь длины и ширины лепестка",
+                    xaxis_title="Длина лепестка (см)",
+                    yaxis_title="Ширина лепестка (см)")
+chart.write_html("results/05.html", include_plotlyjs=True)
+
+corr = iris[features].corr(method="pearson")
+print("Корреляции Пирсона:")
+print(corr.round(4))
+corr.to_csv("results/correlation.csv")
+
+chart = go.Figure()
+chart.add_heatmap(x=features, y=features, z=corr.values.tolist(),
+                  zmin=-1, zmax=1, colorscale="RdBu_r",
+                  texttemplate="%{z:.2f}", colorbar_title="r")
+chart.update_layout(title="Корреляции Пирсона признаков Iris",
+                    xaxis_title="Признак", yaxis_title="Признак",
+                    yaxis_autorange="reversed")
+chart.write_html("results/06.html", include_plotlyjs=True)
+
+best_corr = 0
+for i in range(4):
+    for j in range(i + 1, 4):
+        value = corr.iloc[i, j]
+        if abs(value) > abs(best_corr):
+            best_corr = value
+            first = features[i]
+            second = features[j]
+
+print("Самая сильная связь:", first, second)
+print("Коэффициент корреляции:", round(best_corr, 4))
+
+def draw_ecdf(values, name, color, start, end):
+    ordered = np.sort(values)
+    n = len(ordered)
+    x = [start]
+    y = [0]
+
+    for i in range(n):
+        x.append(ordered[i])
+        y.append((i + 1) / n)
+
+    x.append(end)
+    y.append(1)
+
+    plt.step(x, y, where="post", label=name, color=color)
+    plt.axvline(np.median(values), color=color, linestyle="--", alpha=0.7)
+
+
+plt.figure(figsize=(8, 5))
+for i in range(3):
+    name = sample_names[i]
+    draw_ecdf(samples[name], name, colors[i], left - 0.2, right + 0.2)
+
+plt.axhline(0.5, linestyle=":", color="gray", label="Доля 0.5")
+plt.title("Эмпирические функции распределения A, B и C")
+plt.xlabel("Значение (усл. ед.)")
+plt.ylabel("Накопленная доля наблюдений")
+plt.ylim(-0.02, 1.02)
+plt.legend()
+plt.tight_layout()
+plt.savefig("results/07.png", dpi=180)
+plt.close()
+
+start = iris["petal_length"].min() - 0.2
+end = iris["petal_length"].max() + 0.2
+
+plt.figure(figsize=(8, 5))
+for i in range(3):
+    draw_ecdf(petals[i], species[i], colors[i], start, end)
+
+plt.axhline(0.5, linestyle=":", color="gray", label="Доля 0.5")
+plt.axvline(4, linestyle=":", color="black", label="4 см")
+plt.title("Эмпирические функции распределения длины лепестка")
+plt.xlabel("Длина лепестка (см)")
+plt.ylabel("Накопленная доля наблюдений")
+plt.ylim(-0.02, 1.02)
+plt.legend()
+plt.tight_layout()
+plt.savefig("results/08.png", dpi=180)
+plt.close()
+
+for i in range(3):
+    count = 0
+    for length in petals[i]:
+        if length <= 4:
+            count += 1
+
+    n = len(petals[i])
+    print(species[i], count, "из", n, "доля:", count / n)
+
+versicolor = iris[iris["species"] == "versicolor"]
+values = versicolor["petal_length"].to_numpy()
+n = len(values)
+original_mean = np.mean(values)
+original_median = np.median(values)
+
+print("Количество растений:", n)
+print("Среднее:", original_mean)
+print("Медиана:", original_median)
+
+means = []
+medians = []
+
+for i in range(1000):
+    sample = rng.choice(values, size=n, replace=True)
+    means.append(np.mean(sample))
+    medians.append(np.median(sample))
+
+bootstrap = pd.DataFrame({"mean": means, "median": medians})
+bootstrap.to_csv("results/bootstrap.csv", index=False)
+print(bootstrap.head())
 print("Стандартные отклонения:")
-print(res.std().round(5))
+print(bootstrap.std().round(5))
 
-edges = np.linspace(res.min().min(), res.max().max(), 21)
+low = min(min(means), min(medians))
+high = max(max(means), max(medians))
+edges = np.linspace(low, high, 21)
+
 fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
 fig.suptitle("Распределения среднего и медианы для versicolor")
-for ax, key, v, color in zip(axes, res, original, colors[:2]):
-    ax.hist(res[key], bins=edges, color=color, edgecolor="white")
-    label = "Исходное среднее" if key == "mean" else "Исходная медиана"
-    ax.axvline(v, color="red", label=label)
-    ax.legend()
-axes[0].set(title="Бутстреп средних", xlabel="Среднее (см)", ylabel="Число выборок")
-axes[1].set(title="Бутстреп медиан", xlabel="Медиана (см)")
-fig.tight_layout()
-fig.savefig(out / "09.png", dpi=180)
-plt.close(fig)
+
+axes[0].hist(means, bins=edges, color="steelblue", edgecolor="white")
+axes[0].axvline(original_mean, color="red", label="Исходное среднее")
+axes[0].set_title("Бутстреп средних")
+axes[0].set_xlabel("Среднее (см)")
+axes[0].set_ylabel("Число выборок")
+axes[0].legend()
+
+axes[1].hist(medians, bins=edges, color="seagreen", edgecolor="white")
+axes[1].axvline(original_median, color="red", label="Исходная медиана")
+axes[1].set_title("Бутстреп медиан")
+axes[1].set_xlabel("Медиана (см)")
+axes[1].legend()
+
+plt.tight_layout()
+plt.savefig("results/09.png", dpi=180)
+plt.close()
